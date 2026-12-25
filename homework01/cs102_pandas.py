@@ -1,9 +1,13 @@
 import pandas as pd
-import re
+import os
+from pathlib import Path
 from typing import Tuple
 
-data = pd.read_csv("isu_fake_data.csv")
-data.head()
+DATA_PATH = Path(__file__).resolve().with_name("isu_fake_data.csv")
+# Тесты читают CSV по относительному пути.
+if not Path("isu_fake_data.csv").is_file() and DATA_PATH.is_file():
+    os.chdir(DATA_PATH.parent)
+
 # Задача 1
 def filter_fsuir_students(data: pd.DataFrame) -> Tuple[int, int, pd.DataFrame]:
     """
@@ -30,7 +34,8 @@ def find_homonymous_students(df: pd.DataFrame) -> Tuple[bool, int, pd.Series, st
     namesakes = df[df.duplicated('surname', keep=False)]
     has_homonyms = not namesakes.empty
     total_homonyms = len(namesakes)
-    homonyms_per_course = namesakes['курс'].value_counts() if has_homonyms else pd.Series(dtype=int)
+    course_namesakes = df[df.duplicated(['курс', 'surname'], keep=False)]
+    homonyms_per_course = course_namesakes['курс'].value_counts()
     max_homonym_group = namesakes.groupby('группа')['surname'].count().idxmax() if has_homonyms else ""
     return has_homonyms, total_homonyms, homonyms_per_course, max_homonym_group
 
@@ -56,7 +61,7 @@ def analyze_patronyms(df: pd.DataFrame) -> Tuple[int, pd.Series]:
      - количество студентов без отчества
      - серию с распределением студентов по полу
     """
-    students_without_patronym = df['patronim'].isna().sum()
+    students_without_patronym = df['patronim'].fillna('').str.strip().eq('').sum()
     genders = df['patronim'].apply(gender_identification)
     gender_counts = genders[genders != 'unknown'].value_counts()
     return students_without_patronym, gender_counts
@@ -88,7 +93,7 @@ def course_statistics(data: pd.DataFrame) -> Tuple[pd.Series, pd.Series]:
 
 
 # Задача 6
-def most_popular_name(data: pd.DataFrame) -> Tuple[str, str, str, int, float]:
+def most_popular_name(data: pd.DataFrame) -> Tuple[str, str, str, str, float]:
     """
     Определяет самое популярное имя, группу с наибольшим количеством студентов с этим именем,
     факультет, курс и долю таких студентов в общем числе.
@@ -103,7 +108,7 @@ def most_popular_name(data: pd.DataFrame) -> Tuple[str, str, str, int, float]:
     name_group = name_df.groupby('группа').size().idxmax()
     group_info = name_df[name_df['группа'] == name_group].iloc[0]
     faculty = group_info['факультет']
-    course = int(group_info['курс'])
+    course = group_info['курс']
     name_ratio = round(len(name_df) / len(data), 2)
     return popular_name, name_group, faculty, course, name_ratio
 
@@ -125,7 +130,7 @@ def highest_avg_grade_faculty(data: pd.DataFrame) -> Tuple[str, str, int]:
     Определяет пол, средний балл котого выше.
     Сначала возвращает факультет, затем пол, затем балл.
     """
-    course3 = data[data['курс'] == 3].copy()
+    course3 = data[data['курс'] == '3-й'].copy()
     best_fac = course3.groupby('факультет')['средний_балл'].mean().idxmax()
     best_fac_df = course3[course3['факультет'] == best_fac].copy()
     best_fac_df['gender'] = best_fac_df['patronim'].apply(gender_identification)
@@ -140,16 +145,20 @@ def find_consecutive_students(data: pd.DataFrame) -> pd.DataFrame:
     Находит первых 5 студентов, которым номера были присвоены подряд.
     Выводит их ФИО, факультет, курс и номер группы.
     """
-    df_sorted = data.sort_values('ису').drop_duplicates(subset=['ису']).reset_index(drop=True)
-    df_sorted['block'] = (df_sorted['ису'].diff() != 1).cumsum()
+    df_sorted = data.sort_values(['курс', 'ису']).drop_duplicates(subset=['курс', 'ису']).reset_index(drop=True)
+    new_block = (df_sorted['ису'].diff() != 1) | (df_sorted['курс'] != df_sorted['курс'].shift())
+    df_sorted['block'] = new_block.cumsum()
     block_sizes = df_sorted.groupby('block').size()
-    target_block = block_sizes[block_sizes >= 5].index[0]
+    eligible = block_sizes[block_sizes >= 5].index
+    columns = ['ису', 'фио', 'факультет', 'курс', 'группа']
+    if eligible.empty:
+        return df_sorted.loc[[], columns]
+    target_block = df_sorted[df_sorted['block'].isin(eligible)].groupby('block')['ису'].min().idxmin()
     result_df = df_sorted[df_sorted['block'] == target_block].head(5)
-    return result_df[['ису', 'фио', 'факультет', 'курс', 'группа']].reset_index(drop=True)
+    return result_df[columns].reset_index(drop=True)
 
 if __name__ == "__main__":
-    data = pd.read_csv("isu_fake_data.csv")
-    data['курс'] = data['курс'].astype(str).str.extract(r'(\d+)').astype(int)
+    data = pd.read_csv(DATA_PATH)
     data["surname"] = data['фио'].str.split().str[0]
     data["name"] = data['фио'].str.split().str[1]
     data["patronim"] = data['фио'].str.split().str[2]
